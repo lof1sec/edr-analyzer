@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Clock, Network } from 'lucide-react';
+import { Clock, Crosshair, Network } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import GraphView from './components/GraphView';
+import HuntGraphView from './components/HuntGraphView';
 import TimelineView from './components/TimelineView';
 import AuthPage from './components/AuthPage';
+import { DEFAULT_HUNT_QUERY } from './components/huntQuery';
 import { api } from './api/client';
 import { useTheme } from './hooks/useTheme';
 
@@ -30,6 +32,7 @@ function App() {
   const [playbackReadyId, setPlaybackReadyId] = useState(null);
   const [playbackError, setPlaybackError] = useState(null);
   const [graphFilters, setGraphFilters] = useState(emptyGraphFilters);
+  const [huntQuery, setHuntQuery] = useState(DEFAULT_HUNT_QUERY);
   const [savedHidden, setSavedHidden] = useState([]);
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState('');
@@ -50,6 +53,7 @@ function App() {
     const generation = ++selectionGeneration.current;
     setActiveDataset(id);
     setGraphFilters(emptyGraphFilters());
+    setHuntQuery(DEFAULT_HUNT_QUERY());
     setSavedHidden([]);
     setViewError('');
     setViewLoading(Boolean(id));
@@ -119,6 +123,7 @@ function App() {
     setPlaybackReadyId(null);
     setPlaybackError(null);
     setGraphFilters(emptyGraphFilters());
+    setHuntQuery(DEFAULT_HUNT_QUERY());
     setAuthState({ loading: false, authenticated: false, needsSetup: false, username: null });
   };
 
@@ -176,31 +181,55 @@ function App() {
             <Clock size={14} />
             Timeline
           </button>
+          <button
+            onClick={() => { setView('hunt'); setPlaybackEntry(null); setPlaybackReadyId(null); }}
+            aria-pressed={view === 'hunt'}
+            className={`flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded transition-colors ${
+              view === 'hunt'
+                ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Crosshair size={14} />
+            Hunt
+          </button>
         </div>
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
-          <div className="flex-1 min-h-0 min-w-0">
-            {viewLoading ? <div className="p-4 text-slate-500" role="status">Loading saved view…</div> : <GraphView
+          {view === 'hunt' ? (
+            <HuntGraphView
               key={activeDataset}
               datasetId={activeDataset}
               graphFilters={graphFilters}
-              setGraphFilters={setGraphFilters}
-              initialHidden={savedHidden}
-              initialViewError={viewError}
-              playbackEntry={view === 'timeline' ? playbackEntry : null}
-              onPlaybackReady={handlePlaybackReady}
-              onPlaybackError={handlePlaybackError}
-            />}
-          </div>
-          {view === 'timeline' && (
-            <div className="h-[38vh] max-h-[50%] min-h-44 min-w-0 border-t border-slate-200 dark:border-slate-700">
-              <TimelineView
-                datasetId={activeDataset}
-                graphFilters={graphFilters}
-                onSelectElement={handleSelectTimelineElement}
-                playbackReadyId={playbackReadyId}
-                playbackError={playbackError}
-              />
-            </div>
+              huntQuery={huntQuery}
+              setHuntQuery={setHuntQuery}
+            />
+          ) : (
+            <>
+              <div className="flex-1 min-h-0 min-w-0">
+                {viewLoading ? <div className="p-4 text-slate-500" role="status">Loading saved view…</div> : <GraphView
+                  key={activeDataset}
+                  datasetId={activeDataset}
+                  graphFilters={graphFilters}
+                  setGraphFilters={setGraphFilters}
+                  initialHidden={savedHidden}
+                  initialViewError={viewError}
+                  playbackEntry={view === 'timeline' ? playbackEntry : null}
+                  onPlaybackReady={handlePlaybackReady}
+                  onPlaybackError={handlePlaybackError}
+                />}
+              </div>
+              {view === 'timeline' && (
+                <div className="h-[38vh] max-h-[50%] min-h-44 min-w-0 border-t border-slate-200 dark:border-slate-700">
+                  <TimelineView
+                    datasetId={activeDataset}
+                    graphFilters={graphFilters}
+                    onSelectElement={handleSelectTimelineElement}
+                    playbackReadyId={playbackReadyId}
+                    playbackError={playbackError}
+                  />
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
