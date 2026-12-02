@@ -107,6 +107,9 @@ export const api = {
   uploadDataset: (formData) =>
     request('/api/datasets/upload', { method: 'POST', body: formData }),
 
+  importDefender: (payload) =>
+    postJson('/api/datasets/import/defender', payload),
+
   deleteDataset: (id) =>
     request(`/api/datasets/${id}`, { method: 'DELETE' }),
 
