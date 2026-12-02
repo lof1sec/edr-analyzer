@@ -128,6 +128,29 @@ export const api = {
   searchGraph: (id, query, { from = null, to = null } = {}) =>
     request(buildQuery(`/api/graph/${id}/search`, { q: query, from, to })),
 
+  buildSubgraph: (id, {
+    terms,
+    matchMode = 'any',
+    regex = false,
+    includeAncestry = true,
+    includeDescendants = true,
+    hops = 1,
+    from = null,
+    to = null,
+  }) => {
+    const body = {
+      terms,
+      match_mode: matchMode,
+      regex,
+      include_ancestry: includeAncestry,
+      include_descendants: includeDescendants,
+      hops,
+    };
+    if (from != null) body.from = from;
+    if (to != null) body.to = to;
+    return postJson(`/api/graph/${id}/subgraph`, body);
+  },
+
   getCluster: (id, clusterId, { from = null, to = null } = {}) =>
     request(buildQuery(`/api/graph/${id}/clusters/${encodeURIComponent(clusterId)}`, { from, to })),
 

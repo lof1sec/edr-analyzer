@@ -245,3 +245,53 @@ def test_neighbors_endpoint_returns_subgraph(admin_client):
     ids = {node["data"]["id"] for node in neighbors["nodes"]}
     assert "600@H1" in ids
     assert "evil.dll" in ids
+
+
+def test_subgraph_endpoint_matches_terms_time_window_and_rejects_bad_regex(admin_client):
+    csv = (
+        b"ActionType,Timestamp,DeviceName,InitiatingProcessId,ProcessId,"
+        b"InitiatingProcessFileName,FileName,ProcessCommandLine\n"
+        b"ProcessCreated,2026-09-14T10:00:00Z,H1,500,600,services.exe,powershell.exe,"
+        b"powershell.exe -enc SQBFAFgA\n"
+        b"FileCreated,2026-09-14T10:05:00Z,H1,600,,powershell.exe,evil.dll,\n"
+        b"ProcessCreated,2026-09-14T12:00:00Z,H1,800,801,explorer.exe,notepad.exe,notepad.exe\n"
+    )
+    dataset_id = _upload(admin_client, csv, "hunt.csv").json()["dataset_id"]
+
+    res = admin_client.post(
+        f"/api/graph/{dataset_id}/subgraph",
+        json={
+            "terms": ["evil.dll"],
+            "match_mode": "any",
+            "regex": False,
+            "include_ancestry": True,
+            "include_descendants": True,
+            "hops": 1,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    node_ids = {node["data"]["id"] for node in body["elements"]["nodes"]}
+    assert "evil.dll" in body["matched_ids"]
+    assert {"500@H1", "600@H1", "evil.dll"} <= node_ids
+    assert "801@H1" not in node_ids
+
+    # Active time window restricts matches to events within [from, to].
+    late_from = int(datetime(2026, 9, 14, 11, 0, 0, tzinfo=UTC).timestamp() * 1000)
+    windowed = admin_client.post(
+        f"/api/graph/{dataset_id}/subgraph",
+        json={"terms": ["evil.dll"], "from": late_from},
+    )
+    assert windowed.status_code == 200
+    assert windowed.json()["total_matched"] == 0
+
+    # Invalid / ReDoS regexes are rejected with HTTP 400.
+    bad_regex = admin_client.post(
+        f"/api/graph/{dataset_id}/subgraph",
+        json={"terms": ["(a+)+"], "regex": True},
+    )
+    assert bad_regex.status_code == 400
+
+    assert admin_client.post(
+        "/api/graph/999999/subgraph", json={"terms": ["x"]}
+    ).status_code == 404

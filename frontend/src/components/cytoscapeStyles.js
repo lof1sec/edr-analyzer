@@ -97,6 +97,24 @@ export const stylesheet = () => [
     }
   },
   {
+    // Direct seed hits in the Hunt subgraph view.
+    selector: 'node.seed-match',
+    style: {
+      'border-width': 4,
+      'border-color': '#facc15',
+      'z-index': 500,
+    }
+  },
+  {
+    selector: 'edge.seed-match',
+    style: {
+      'width': 4,
+      'line-color': '#facc15',
+      'target-arrow-color': '#facc15',
+      'z-index': 500,
+    }
+  },
+  {
     selector: 'node:selected',
     style: {
       'border-width': 4,

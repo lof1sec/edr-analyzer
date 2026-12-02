@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -57,6 +57,37 @@ class ViewStateRequest(BaseModel):
     def validate_range(self):
         if self.rangeFrom is not None and self.rangeTo is not None and self.rangeFrom > self.rangeTo:
             raise ValueError("rangeFrom must not exceed rangeTo")
+        return self
+
+
+class SubgraphRequest(BaseModel):
+    """Parameters for string- or regex-driven subgraph extraction."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    terms: list[str] = Field(min_length=1, max_length=50)
+    match_mode: Literal["any", "all"] = "any"
+    regex: bool = False
+    include_ancestry: bool = True
+    include_descendants: bool = True
+    hops: int = Field(default=1, ge=0, le=3)
+    from_ms: int | None = Field(default=None, alias="from")
+    to_ms: int | None = Field(default=None, alias="to")
+
+    @field_validator("terms")
+    @classmethod
+    def validate_terms(cls, values: list[str]) -> list[str]:
+        cleaned = [value.strip() for value in values if value and value.strip()]
+        if not cleaned:
+            raise ValueError("Provide at least one non-empty search term.")
+        if any(len(value) > 4096 for value in cleaned):
+            raise ValueError("Each search term must be at most 4096 characters.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_time_window(self):
+        if self.from_ms is not None and self.to_ms is not None and self.from_ms > self.to_ms:
+            raise ValueError("'from' must not exceed 'to'.")
         return self
 
 
