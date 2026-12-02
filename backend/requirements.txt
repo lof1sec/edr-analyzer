@@ -7,3 +7,4 @@ python-multipart
 pydantic
 pwdlib[argon2]
 itsdangerous
+requests

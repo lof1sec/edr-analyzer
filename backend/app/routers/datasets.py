@@ -10,12 +10,22 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.integrations.defender_hunting import (
+    DEFAULT_CLIENT_ID,
+    AdvancedHuntingClient,
+    APIError,
+    AuthenticationError,
+    ESTSAuthenticator,
+    HuntingError,
+    RefreshTokenAuthenticator,
+    build_device_hunting_query,
+)
 from app.models import Dataset, GraphLayout, GraphViewState, LogEvent
 from app.parsers.timestamps import extract_timestamp
 from app.parsers.vendor import extract_event_type
 from app.routers import graph_cache
 from app.routers.auth import require_user
-from app.schemas import DatasetResponse
+from app.schemas import DatasetResponse, DefenderImportRequest
 
 router = APIRouter(
     prefix="/api/datasets",
@@ -416,6 +426,111 @@ def upload_file(
     return {
         "message": f"Successfully uploaded and parsed {total_events} logs",
         "dataset_id": dataset.id,
+    }
+
+
+def _execute_defender_hunting_query(body: DefenderImportRequest, query: str) -> list[dict]:
+    """Authenticate and run the KQL query against Microsoft Defender XDR."""
+    if body.auth_method == "refresh_token":
+        authenticator = RefreshTokenAuthenticator(
+            tenant_id=body.tenant_id,
+            refresh_token=(body.refresh_token or "").strip(),
+            client_id=(body.client_id or "").strip() or DEFAULT_CLIENT_ID,
+            timeout=60.0,
+        )
+    else:
+        authenticator = ESTSAuthenticator(
+            ests_cookie=(body.ests_cookie or "").strip(),
+            tenant_id=body.tenant_id,
+            timeout=60.0,
+        )
+
+    with AdvancedHuntingClient(
+        authenticator=authenticator,
+        tenant_id=body.tenant_id,
+        timeout=300.0,
+    ) as client:
+        response = client.run_query(
+            query,
+            start_time=body.start_time,
+            end_time=body.end_time,
+            max_record_count=body.max_records,
+        )
+    return response.results
+
+
+@router.post("/import/defender")
+def import_from_defender(
+    body: DefenderImportRequest,
+    db: Session = Depends(get_db),
+):
+    """Fetch Defender XDR Advanced Hunting events for a device and store as a dataset."""
+    try:
+        query = build_device_hunting_query(
+            body.device_name,
+            body.start_time,
+            body.end_time,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        rows = _execute_defender_hunting_query(body, query)
+    except AuthenticationError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except APIError as exc:
+        status = 401 if exc.status_code == 401 else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    except HuntingError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    dict_rows = [row for row in rows if isinstance(row, dict)]
+    if not dict_rows:
+        raise HTTPException(
+            status_code=404,
+            detail="No Defender events found for the specified device and time range.",
+        )
+
+    default_name = (
+        f"Defender: {body.device_name} "
+        f"({body.start_time.strftime('%Y-%m-%d %H:%M')}–{body.end_time.strftime('%H:%M')} UTC)"
+    )
+    dataset_name = (body.dataset_name or "").strip() or default_name
+
+    dataset = Dataset(name=dataset_name)
+    db.add(dataset)
+    db.flush()
+
+    total_events = 0
+    batch = []
+    try:
+        for row in dict_rows:
+            _validate_json_event(row)
+            _remove_json_nuls(row)
+            batch.append(
+                LogEvent(
+                    dataset_id=dataset.id,
+                    event_type=extract_event_type(row),
+                    event_time=extract_timestamp(row),
+                    data=row,
+                )
+            )
+            total_events += 1
+            if len(batch) >= INSERT_BATCH_SIZE:
+                _flush_batch(db, batch)
+        _flush_batch(db, batch)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    graph_cache.invalidate(dataset.id)
+
+    return {
+        "message": f"Successfully imported {total_events} Defender events",
+        "dataset_id": dataset.id,
+        "name": dataset.name,
+        "log_count": total_events,
     }
 
 
