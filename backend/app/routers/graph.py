@@ -11,11 +11,12 @@ from app.parsers.builder import GraphBuilder
 from app.parsers.defender import parse_defender_event
 from app.parsers.events import describe_event
 from app.parsers.falcon import parse_falcon_event
+from app.parsers.subgraph import build_subgraph
 from app.parsers.timestamps import format_timestamp
 from app.parsers.vendor import DEFENDER, FALCON, get_vendor
 from app.routers import graph_cache
 from app.routers.auth import require_user
-from app.schemas import LayoutRequest, ViewStateRequest
+from app.schemas import LayoutRequest, SubgraphRequest, ViewStateRequest
 
 router = APIRouter(
     prefix="/api/graph",
@@ -452,6 +453,33 @@ def search_graph(
     index = payload.get("search_index", {})
     ids = [element_id for element_id, text in index.items() if any(term in text for term in terms)]
     return {"ids": ids}
+
+
+@router.post("/{dataset_id}/subgraph")
+def extract_subgraph(
+    dataset_id: int,
+    body: SubgraphRequest,
+    db: Session = Depends(get_db),
+):
+    """Build a focused subgraph around elements matching operator strings or regexes.
+
+    Searches the full server-side ``search_index`` across the unclustered graph
+    (surfacing hits inside collapsed clusters or truncated pages) while keeping
+    raw logs server-side for lazy loading via ``/element-logs``.
+    """
+    payload = _get_graph_payload(dataset_id, db, body.from_ms, body.to_ms)
+    try:
+        return build_subgraph(
+            payload,
+            terms=body.terms,
+            match_mode=body.match_mode,
+            regex=body.regex,
+            include_ancestry=body.include_ancestry,
+            include_descendants=body.include_descendants,
+            hops=body.hops,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # --- Chronological timeline -------------------------------------------------
