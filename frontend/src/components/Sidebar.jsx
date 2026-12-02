@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Upload,
+  CloudDownload,
   X,
   Database,
   Menu,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import ChangePasswordModal from './ChangePasswordModal';
+import DefenderImportModal from './DefenderImportModal';
 import EmptyState from './EmptyState';
 import { useToast } from '../hooks/useToast';
 import { createUploadForm } from '../utils/uploadForm';
@@ -37,6 +39,7 @@ export default function Sidebar({
   onCycleTheme,
 }) {
   const [showChangePassword, setShowChangePassword] = useState(false);
+  const [showDefenderImport, setShowDefenderImport] = useState(false);
   const [uploadTimezone, setUploadTimezone] = useState('America/Santiago');
   const toast = useToast();
   const { Icon: ThemeIcon, label: themeLabel } = THEME_META[theme] || THEME_META.system;
@@ -71,6 +74,11 @@ export default function Sidebar({
     } catch (err) {
       toast.error(err.message || 'Could not delete the dataset.');
     }
+  };
+
+  const handleDefenderImported = async (datasetId) => {
+    await fetchDatasets();
+    if (datasetId) setActiveDataset(datasetId);
   };
 
   if (!isOpen) {
@@ -112,6 +120,12 @@ export default function Sidebar({
         </div>
         {showChangePassword && (
           <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
+        )}
+        {showDefenderImport && (
+          <DefenderImportModal
+            onClose={() => setShowDefenderImport(false)}
+            onImported={handleDefenderImported}
+          />
         )}
       </>
     );
@@ -178,6 +192,15 @@ export default function Sidebar({
             aria-label="Upload a CSV, JSON or JSONL log export"
           />
         </label>
+        <button
+          type="button"
+          onClick={() => setShowDefenderImport(true)}
+          disabled={isUploading}
+          className="mt-2.5 w-full flex items-center justify-center gap-2 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/40 text-blue-700 dark:text-blue-300 px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50"
+        >
+          <CloudDownload size={16} aria-hidden="true" />
+          Fetch from Defender XDR
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
@@ -245,6 +268,12 @@ export default function Sidebar({
 
       {showChangePassword && (
         <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
+      )}
+      {showDefenderImport && (
+        <DefenderImportModal
+          onClose={() => setShowDefenderImport(false)}
+          onImported={handleDefenderImported}
+        />
       )}
     </div>
   );

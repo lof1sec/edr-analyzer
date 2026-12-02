@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -88,6 +88,65 @@ class SubgraphRequest(BaseModel):
     def validate_time_window(self):
         if self.from_ms is not None and self.to_ms is not None and self.from_ms > self.to_ms:
             raise ValueError("'from' must not exceed 'to'.")
+        return self
+
+
+class DefenderImportRequest(BaseModel):
+    """Parameters to fetch Defender XDR Advanced Hunting events into a dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    device_name: str = Field(min_length=1, max_length=256)
+    start_time: datetime
+    end_time: datetime
+    tenant_id: str = Field(default="", max_length=128)
+    auth_method: Literal["refresh_token", "ests_cookie"]
+    refresh_token: str | None = Field(default=None, max_length=16384)
+    client_id: str | None = Field(default=None, max_length=128)
+    ests_cookie: str | None = Field(default=None, max_length=16384)
+    dataset_name: str | None = Field(default=None, max_length=256)
+    max_records: int | None = Field(default=None, ge=1, le=500000)
+
+    @field_validator("device_name")
+    @classmethod
+    def validate_device_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("device_name must not be empty.")
+        if any(ord(ch) < 32 for ch in stripped):
+            raise ValueError("device_name must not contain control characters.")
+        return stripped
+
+    @field_validator("tenant_id")
+    @classmethod
+    def strip_tenant_id(cls, value: str) -> str:
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_import_params(self):
+        start_utc = (
+            self.start_time.replace(tzinfo=UTC)
+            if self.start_time.tzinfo is None
+            else self.start_time.astimezone(UTC)
+        )
+        end_utc = (
+            self.end_time.replace(tzinfo=UTC)
+            if self.end_time.tzinfo is None
+            else self.end_time.astimezone(UTC)
+        )
+        if start_utc >= end_utc:
+            raise ValueError("start_time must be earlier than end_time.")
+        self.start_time = start_utc
+        self.end_time = end_utc
+
+        if self.auth_method == "refresh_token":
+            if not self.tenant_id:
+                raise ValueError("tenant_id is required for OAuth refresh token authentication.")
+            if not (self.refresh_token and self.refresh_token.strip()):
+                raise ValueError("refresh_token is required for OAuth refresh token authentication.")
+        elif self.auth_method == "ests_cookie":
+            if not (self.ests_cookie and self.ests_cookie.strip()):
+                raise ValueError("ests_cookie is required for ESTS cookie authentication.")
         return self
 
 
