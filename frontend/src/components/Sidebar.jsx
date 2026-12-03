@@ -14,6 +14,7 @@ import {
 import { api } from '../api/client';
 import ChangePasswordModal from './ChangePasswordModal';
 import DefenderImportModal from './DefenderImportModal';
+import FalconImportModal from './FalconImportModal';
 import EmptyState from './EmptyState';
 import { useToast } from '../hooks/useToast';
 import { createUploadForm } from '../utils/uploadForm';
@@ -40,6 +41,7 @@ export default function Sidebar({
 }) {
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [showDefenderImport, setShowDefenderImport] = useState(false);
+  const [showFalconImport, setShowFalconImport] = useState(false);
   const [uploadTimezone, setUploadTimezone] = useState('America/Santiago');
   const toast = useToast();
   const { Icon: ThemeIcon, label: themeLabel } = THEME_META[theme] || THEME_META.system;
@@ -127,6 +129,12 @@ export default function Sidebar({
             onImported={handleDefenderImported}
           />
         )}
+        {showFalconImport && (
+          <FalconImportModal
+            onClose={() => setShowFalconImport(false)}
+            onImported={handleDefenderImported}
+          />
+        )}
       </>
     );
   }
@@ -201,6 +209,15 @@ export default function Sidebar({
           <CloudDownload size={16} aria-hidden="true" />
           Fetch from Defender XDR
         </button>
+        <button
+          type="button"
+          onClick={() => setShowFalconImport(true)}
+          disabled={isUploading}
+          className="mt-2 w-full flex items-center justify-center gap-2 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-900/40 text-red-700 dark:text-red-300 px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50"
+        >
+          <CloudDownload size={16} aria-hidden="true" />
+          Fetch from CrowdStrike Falcon
+        </button>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
@@ -272,6 +289,12 @@ export default function Sidebar({
       {showDefenderImport && (
         <DefenderImportModal
           onClose={() => setShowDefenderImport(false)}
+          onImported={handleDefenderImported}
+        />
+      )}
+      {showFalconImport && (
+        <FalconImportModal
+          onClose={() => setShowFalconImport(false)}
           onImported={handleDefenderImported}
         />
       )}
