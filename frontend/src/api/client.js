@@ -121,6 +121,44 @@ export const api = {
   importFalcon: (payload) =>
     postJson('/api/datasets/import/falcon', payload),
 
+  downloadDataset: async (id, format = 'jsonl', fallbackBase = '') => {
+    const response = await fetch(
+      `${API_URL}${buildQuery(`/api/datasets/${id}/download`, { format })}`,
+      { credentials: 'include' },
+    );
+    if (!response.ok) {
+      let detail = `Download failed (${response.status})`;
+      try {
+        const body = await response.json();
+        if (body && body.detail) detail = body.detail;
+      } catch {
+        // Not a JSON error body; keep the generic message.
+      }
+      const error = new Error(detail);
+      error.status = response.status;
+      throw error;
+    }
+
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="([^"]+)"/i);
+    const safeBase = (fallbackBase || `dataset_${id}`).replace(/[^A-Za-z0-9._-]+/g, '_');
+    const filename = match ? match[1] : `${safeBase}.${format}`;
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    return { filename };
+  },
+
   deleteDataset: (id) =>
     request(`/api/datasets/${id}`, { method: 'DELETE' }),
 

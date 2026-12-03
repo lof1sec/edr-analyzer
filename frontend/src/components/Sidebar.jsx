@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Upload,
   CloudDownload,
+  Download,
   X,
   Database,
   Menu,
@@ -42,6 +43,8 @@ export default function Sidebar({
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [showDefenderImport, setShowDefenderImport] = useState(false);
   const [showFalconImport, setShowFalconImport] = useState(false);
+  const [downloadMenuId, setDownloadMenuId] = useState(null);
+  const [downloadingId, setDownloadingId] = useState(null);
   const [uploadTimezone, setUploadTimezone] = useState('America/Santiago');
   const toast = useToast();
   const { Icon: ThemeIcon, label: themeLabel } = THEME_META[theme] || THEME_META.system;
@@ -81,6 +84,20 @@ export default function Sidebar({
   const handleDefenderImported = async (datasetId) => {
     await fetchDatasets();
     if (datasetId) setActiveDataset(datasetId);
+  };
+
+  const handleDownload = async (dataset, format, e) => {
+    e.stopPropagation();
+    setDownloadMenuId(null);
+    setDownloadingId(dataset.id);
+    try {
+      const { filename } = await api.downloadDataset(dataset.id, format, dataset.name);
+      toast.success(`Downloaded ${filename}`);
+    } catch (err) {
+      toast.error(err.message || 'Could not download dataset.');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   if (!isOpen) {
@@ -228,25 +245,67 @@ export default function Sidebar({
           {datasets.map((ds) => (
             <div
               key={ds.id}
-              onClick={() => setActiveDataset(ds.id)}
-              className={`p-3 rounded-lg border cursor-pointer flex justify-between items-start transition-all ${
+              onClick={() => {
+                setDownloadMenuId(null);
+                setActiveDataset(ds.id);
+              }}
+              className={`p-3 rounded-lg border cursor-pointer transition-all ${
                 activeDataset === ds.id
                   ? 'bg-blue-50 border-blue-500 dark:bg-blue-900/20 dark:border-blue-400'
                   : 'bg-white border-slate-200 hover:border-blue-300 dark:bg-slate-800 dark:border-slate-700 dark:hover:border-slate-500'
               }`}
             >
-              <div className="overflow-hidden pr-2">
-                <p className="font-medium text-sm truncate" title={ds.name}>{ds.name}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{ds.log_count} logs</p>
+              <div className="flex justify-between items-start gap-2">
+                <div className="overflow-hidden">
+                  <p className="font-medium text-sm truncate" title={ds.name}>{ds.name}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{ds.log_count} logs</p>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDownloadMenuId((cur) => (cur === ds.id ? null : ds.id));
+                    }}
+                    disabled={downloadingId === ds.id}
+                    className="text-slate-400 hover:text-blue-500 disabled:opacity-50 transition-colors p-0.5"
+                    title="Download dataset"
+                    aria-label={`Download dataset ${ds.name}`}
+                    aria-expanded={downloadMenuId === ds.id}
+                  >
+                    <Download size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleDelete(ds.id, e)}
+                    className="text-slate-400 hover:text-red-500 transition-colors p-0.5"
+                    title="Delete dataset"
+                    aria-label={`Delete dataset ${ds.name}`}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
-              <button
-                onClick={(e) => handleDelete(ds.id, e)}
-                className="text-slate-400 hover:text-red-500 transition-colors shrink-0"
-                title="Delete dataset"
-                aria-label={`Delete dataset ${ds.name}`}
-              >
-                <X size={16} />
-              </button>
+              {downloadMenuId === ds.id && (
+                <div
+                  className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center gap-1.5"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-auto">
+                    Export:
+                  </span>
+                  {['jsonl', 'json', 'csv'].map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={(e) => handleDownload(ds, fmt, e)}
+                      className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-600 bg-slate-50 hover:bg-blue-50 hover:border-blue-400 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-[11px] font-semibold uppercase text-slate-700 dark:text-slate-200 transition-colors"
+                    >
+                      {fmt}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
           {datasets.length === 0 && (

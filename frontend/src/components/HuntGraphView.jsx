@@ -636,7 +636,6 @@ export default function HuntGraphView({ datasetId, graphFilters, huntQuery, setH
             layout={memoizedLayout}
             cy={handleCy}
             style={{ width: '100%', height: '100%' }}
-            wheelSensitivity={0.2}
           />
         )}
       </div>
