@@ -110,6 +110,17 @@ export const api = {
   importDefender: (payload) =>
     postJson('/api/datasets/import/defender', payload),
 
+  listFalconProfiles: () => request('/api/datasets/falcon/profiles'),
+
+  createFalconProfile: (payload) =>
+    postJson('/api/datasets/falcon/profiles', payload),
+
+  deleteFalconProfile: (id) =>
+    request(`/api/datasets/falcon/profiles/${id}`, { method: 'DELETE' }),
+
+  importFalcon: (payload) =>
+    postJson('/api/datasets/import/falcon', payload),
+
   deleteDataset: (id) =>
     request(`/api/datasets/${id}`, { method: 'DELETE' }),
 

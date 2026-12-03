@@ -4,7 +4,7 @@ A web application for analyzing **Microsoft Defender** and **CrowdStrike Falcon*
 
 ## Features
 
-- **Flexible Ingestion:** Upload `.csv`, `.json`, or `.jsonl` exports (with configurable CSV timestamp timezone), or fetch events directly from **Microsoft Defender XDR Advanced Hunting** by device name and time range using an OAuth 2.0 refresh token or `ESTSAUTHPERSISTENT` cookie.
+- **Flexible Ingestion:** Upload `.csv`, `.json`, or `.jsonl` exports (with configurable CSV timestamp timezone), fetch events directly from **Microsoft Defender XDR Advanced Hunting** (OAuth refresh token or `ESTSAUTHPERSISTENT` cookie), or query **CrowdStrike Falcon NGSIEM / LogScale** (with reusable named Client ID + cloud region profiles; Client Secret is always requested per fetch).
 - **Automatic Vendor Detection:** Detects Microsoft Defender (`Type` / `ActionType`) and CrowdStrike Falcon (`#event_simpleName`) per event, allowing mixed exports in the same dataset.
 - **Interactive Graph View:** Explore process trees and artifacts with Force-directed, Tree, and Centered layouts, time-window filtering, global search, per-event-type/user/PID filters, on-demand `+N` cluster expansion, saved layouts/views, and lazy-loaded raw JSON evidence.
 - **Timeline & Playback:** Step through mapped events chronologically with play/pause, speed controls, and synchronized graph highlighting.
@@ -58,12 +58,14 @@ docker compose down
 2. **Import telemetry** from the sidebar:
    - **Upload a file:** Choose a CSV timestamp timezone if needed, then upload a `.csv`, `.json`, or `.jsonl` export.
    - **Fetch from Defender XDR:** Click **Fetch from Defender XDR**, enter a device name, start/end date & time, Tenant ID, and either an OAuth refresh token or `ESTSAUTHPERSISTENT` cookie (credentials are used only for the live query and never stored).
+   - **Fetch from CrowdStrike Falcon:** Click **Fetch from CrowdStrike Falcon**, enter your Client ID, cloud region (`us1`, `us2`, `eu1`, `usgov1`, `usgov2`), device name, and start/end date & time. Optionally save the Client ID and region under a named profile for reuse—the Client Secret is always requested per fetch and never stored.
 3. **Investigate across tabs:**
    - **Graph:** Filter by time range, search terms, event type, user, or PID; click any node or edge to inspect metadata and raw JSON logs; expand `+N` clusters; save your view/layout.
    - **Timeline:** Replay events chronologically while watching each step highlight on the graph above.
    - **Hunt:** Paste suspicious commands, IOCs, or regex patterns (one per line) to draw only the matching seeds and their causal process chain.
-  
+
 ### How to obtain an ESTSAUTHPERSISTENT Cookie
+
 1. Open a new InPrivate / Incognito window in Edge or Chrome.
 2. Sign into `https://security.microsoft.com` and click "Yes" at the "Stay signed in?" prompt.
 3. Before closing the tab, open DevTools (F12) → Application → Cookies (or check a `login.microsoftonline.com` request in the Network tab if you kept DevTools open with Preserve log during sign-in, or navigate to `https://login.microsoftonline.com` in a second tab of that same InPrivate window) and copy the full ESTSAUTHPERSISTENT value.

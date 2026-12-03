@@ -70,3 +70,16 @@ class GraphViewState(Base):
 
     dataset_id = Column(Integer, ForeignKey("datasets.id"), primary_key=True)
     state = Column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
+
+
+class FalconProfile(Base):
+    """Saved CrowdStrike Falcon API profile (client ID + region only, never secrets)."""
+
+    __tablename__ = "falcon_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(128), unique=True, index=True, nullable=False)
+    client_id = Column(String(128), nullable=False)
+    cloud_region = Column(String(32), nullable=False, default="us2")
+    repository = Column(String(128), nullable=False, default="search-all")
+    created_at = Column(DateTime, default=datetime.utcnow)

@@ -8,3 +8,4 @@ pydantic
 pwdlib[argon2]
 itsdangerous
 requests
+crowdstrike-falconpy

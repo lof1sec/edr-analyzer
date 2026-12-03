@@ -20,12 +20,28 @@ from app.integrations.defender_hunting import (
     RefreshTokenAuthenticator,
     build_device_hunting_query,
 )
-from app.models import Dataset, GraphLayout, GraphViewState, LogEvent
+from app.integrations.falcon_ngsiem import (
+    DEFAULT_FALCON_CLOUD,
+    DEFAULT_FALCON_REPOSITORY,
+    FalconAuthError,
+    FalconError,
+    FalconTimeoutError,
+    build_cql,
+    parse_to_epoch_ms,
+    run_logscale_query,
+)
+from app.models import Dataset, FalconProfile, GraphLayout, GraphViewState, LogEvent
 from app.parsers.timestamps import extract_timestamp
 from app.parsers.vendor import extract_event_type
 from app.routers import graph_cache
 from app.routers.auth import require_user
-from app.schemas import DatasetResponse, DefenderImportRequest
+from app.schemas import (
+    DatasetResponse,
+    DefenderImportRequest,
+    FalconImportRequest,
+    FalconProfileCreate,
+    FalconProfileResponse,
+)
 
 router = APIRouter(
     prefix="/api/datasets",
@@ -531,6 +547,199 @@ def import_from_defender(
         "dataset_id": dataset.id,
         "name": dataset.name,
         "log_count": total_events,
+    }
+
+
+def _execute_falcon_ngsiem_query(
+    *,
+    cql: str,
+    start_ms: int,
+    end_ms: int,
+    client_id: str,
+    client_secret: str,
+    cloud_region: str,
+    repository: str,
+) -> list[dict]:
+    """Authenticate and run the Falcon LogScale search job."""
+    return run_logscale_query(
+        cql=cql,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        client_id=client_id,
+        client_secret=client_secret,
+        cloud_region=cloud_region,
+        repository=repository,
+    )
+
+
+@router.get("/falcon/profiles", response_model=list[FalconProfileResponse])
+def list_falcon_profiles(db: Session = Depends(get_db)):
+    """List saved CrowdStrike Falcon API profiles (client ID + region only)."""
+    return db.query(FalconProfile).order_by(FalconProfile.name.asc()).all()
+
+
+@router.post("/falcon/profiles", response_model=FalconProfileResponse, status_code=201)
+def create_falcon_profile(body: FalconProfileCreate, db: Session = Depends(get_db)):
+    """Create or update a named CrowdStrike Falcon API profile (never stores secrets)."""
+    existing = (
+        db.query(FalconProfile).filter(FalconProfile.name == body.name).first()
+    )
+    if existing:
+        existing.client_id = body.client_id
+        existing.cloud_region = body.cloud_region
+        existing.repository = body.repository
+        db.commit()
+        db.refresh(existing)
+        return existing
+
+    profile = FalconProfile(
+        name=body.name,
+        client_id=body.client_id,
+        cloud_region=body.cloud_region,
+        repository=body.repository,
+    )
+    db.add(profile)
+    db.commit()
+    db.refresh(profile)
+    return profile
+
+
+@router.delete("/falcon/profiles/{profile_id}", status_code=204)
+def delete_falcon_profile(profile_id: int, db: Session = Depends(get_db)):
+    """Delete a saved CrowdStrike Falcon API profile."""
+    profile = db.query(FalconProfile).filter(FalconProfile.id == profile_id).first()
+    if not profile:
+        raise HTTPException(status_code=404, detail="Falcon profile not found")
+    db.delete(profile)
+    db.commit()
+
+
+@router.post("/import/falcon")
+def import_from_falcon(
+    body: FalconImportRequest,
+    db: Session = Depends(get_db),
+):
+    """Fetch CrowdStrike Falcon NGSIEM events for a device and store as a dataset."""
+    saved_profile = None
+    if body.profile_id is not None:
+        saved_profile = (
+            db.query(FalconProfile).filter(FalconProfile.id == body.profile_id).first()
+        )
+        if not saved_profile:
+            raise HTTPException(status_code=404, detail="Selected Falcon profile not found")
+
+    client_id = body.client_id or (saved_profile.client_id if saved_profile else "")
+    cloud_region = (
+        body.cloud_region
+        or (saved_profile.cloud_region if saved_profile else DEFAULT_FALCON_CLOUD)
+    )
+    repository = (
+        body.repository
+        or (saved_profile.repository if saved_profile else DEFAULT_FALCON_REPOSITORY)
+    )
+    if not client_id:
+        raise HTTPException(status_code=400, detail="client_id is required")
+
+    try:
+        limit = body.limit if body.limit and body.limit > 0 else None
+        cql = build_cql(body.device_name, limit=limit)
+        start_ms = parse_to_epoch_ms(body.start_time)
+        end_ms = parse_to_epoch_ms(body.end_time)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        rows = _execute_falcon_ngsiem_query(
+            cql=cql,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            client_id=client_id,
+            client_secret=body.client_secret,
+            cloud_region=cloud_region,
+            repository=repository,
+        )
+    except FalconAuthError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except FalconTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except FalconError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    dict_rows = [row for row in rows if isinstance(row, dict)]
+    if not dict_rows:
+        raise HTTPException(
+            status_code=404,
+            detail="No CrowdStrike Falcon events found for the specified device and time range.",
+        )
+
+    default_name = (
+        f"Falcon: {body.device_name} "
+        f"({body.start_time.strftime('%Y-%m-%d %H:%M')}–{body.end_time.strftime('%H:%M')} UTC)"
+    )
+    dataset_name = body.dataset_name or default_name
+
+    dataset = Dataset(name=dataset_name)
+    db.add(dataset)
+    db.flush()
+
+    upserted_profile = None
+    total_events = 0
+    batch = []
+    try:
+        for row in dict_rows:
+            _validate_json_event(row)
+            _remove_json_nuls(row)
+            batch.append(
+                LogEvent(
+                    dataset_id=dataset.id,
+                    event_type=extract_event_type(row),
+                    event_time=extract_timestamp(row),
+                    data=row,
+                )
+            )
+            total_events += 1
+            if len(batch) >= INSERT_BATCH_SIZE:
+                _flush_batch(db, batch)
+        _flush_batch(db, batch)
+
+        if body.save_profile and body.profile_name:
+            upserted_profile = (
+                db.query(FalconProfile)
+                .filter(FalconProfile.name == body.profile_name)
+                .first()
+            )
+            if upserted_profile:
+                upserted_profile.client_id = client_id
+                upserted_profile.cloud_region = cloud_region
+                upserted_profile.repository = repository
+            else:
+                upserted_profile = FalconProfile(
+                    name=body.profile_name,
+                    client_id=client_id,
+                    cloud_region=cloud_region,
+                    repository=repository,
+                )
+                db.add(upserted_profile)
+
+        db.commit()
+        if upserted_profile is not None:
+            db.refresh(upserted_profile)
+    except Exception:
+        db.rollback()
+        raise
+
+    graph_cache.invalidate(dataset.id)
+
+    return {
+        "message": f"Successfully imported {total_events} CrowdStrike Falcon events",
+        "dataset_id": dataset.id,
+        "name": dataset.name,
+        "log_count": total_events,
+        "saved_profile": (
+            FalconProfileResponse.model_validate(upserted_profile).model_dump()
+            if upserted_profile is not None
+            else None
+        ),
     }
 
 

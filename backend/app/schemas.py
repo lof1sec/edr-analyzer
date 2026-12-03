@@ -150,6 +150,111 @@ class DefenderImportRequest(BaseModel):
         return self
 
 
+FalconCloudRegion = Literal["us1", "us2", "eu1", "usgov1", "usgov2"]
+
+
+class FalconProfileCreate(BaseModel):
+    """Create or update a saved CrowdStrike Falcon client profile (no secrets)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    client_id: str = Field(min_length=1, max_length=128)
+    cloud_region: FalconCloudRegion = "us2"
+    repository: str = Field(default="search-all", min_length=1, max_length=128)
+
+    @field_validator("name", "client_id", "repository")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Field must not be empty.")
+        if any(ord(ch) < 32 for ch in stripped):
+            raise ValueError("Field must not contain control characters.")
+        return stripped
+
+
+class FalconProfileResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    client_id: str
+    cloud_region: str
+    repository: str
+    created_at: datetime
+
+
+class FalconImportRequest(BaseModel):
+    """Parameters to fetch CrowdStrike Falcon NGSIEM events into a dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    device_name: str = Field(min_length=1, max_length=256)
+    start_time: datetime
+    end_time: datetime
+    profile_id: int | None = None
+    client_id: str | None = Field(default=None, max_length=128)
+    client_secret: str = Field(min_length=1, max_length=4096)
+    cloud_region: FalconCloudRegion | None = None
+    repository: str | None = Field(default=None, max_length=128)
+    limit: int | None = Field(default=1000, ge=0, le=100000)
+    dataset_name: str | None = Field(default=None, max_length=256)
+    save_profile: bool = False
+    profile_name: str | None = Field(default=None, max_length=128)
+
+    @field_validator("device_name")
+    @classmethod
+    def validate_device_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("device_name must not be empty.")
+        if any(ord(ch) < 32 for ch in stripped):
+            raise ValueError("device_name must not contain control characters.")
+        return stripped
+
+    @field_validator("client_secret")
+    @classmethod
+    def validate_client_secret(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("client_secret is required.")
+        return stripped
+
+    @field_validator("client_id", "repository", "profile_name", "dataset_name")
+    @classmethod
+    def strip_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if any(ord(ch) < 32 for ch in stripped):
+            raise ValueError("Field must not contain control characters.")
+        return stripped or None
+
+    @model_validator(mode="after")
+    def validate_falcon_params(self):
+        start_utc = (
+            self.start_time.replace(tzinfo=UTC)
+            if self.start_time.tzinfo is None
+            else self.start_time.astimezone(UTC)
+        )
+        end_utc = (
+            self.end_time.replace(tzinfo=UTC)
+            if self.end_time.tzinfo is None
+            else self.end_time.astimezone(UTC)
+        )
+        if start_utc >= end_utc:
+            raise ValueError("start_time must be earlier than end_time.")
+        self.start_time = start_utc
+        self.end_time = end_utc
+
+        if self.profile_id is None and not self.client_id:
+            raise ValueError("Provide either a saved profile or a client_id.")
+        if self.save_profile and not self.profile_name:
+            raise ValueError("profile_name is required when save_profile is enabled.")
+        return self
+
+
 class AuthStatus(BaseModel):
     """Tells the SPA whether to show first-run setup and if a session is active."""
 
