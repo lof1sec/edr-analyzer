@@ -41,7 +41,7 @@ export default function FalconImportModal({ onClose, onImported }) {
   const [clientSecret, setClientSecret] = useState('');
   const [cloudRegion, setCloudRegion] = useState('us2');
   const [repository, setRepository] = useState('search-all');
-  const [limit, setLimit] = useState('1000');
+  const [limit, setLimit] = useState('10000');
   const [datasetName, setDatasetName] = useState('');
 
   const [saveProfile, setSaveProfile] = useState(false);
@@ -449,13 +449,13 @@ export default function FalconImportModal({ onClose, onImported }) {
                 htmlFor="falcon-limit"
                 className="font-semibold text-xs text-slate-500 uppercase mb-1 block"
               >
-                Max events (0 = no limit)
+                Max events (0 = max)
               </label>
               <input
                 id="falcon-limit"
                 type="number"
                 min={0}
-                max={100000}
+                max={200000}
                 value={limit}
                 onChange={(e) => setLimit(e.target.value)}
                 disabled={submitting}

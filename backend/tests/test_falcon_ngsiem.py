@@ -17,8 +17,8 @@ from app.routers import datasets as datasets_router
 
 def test_build_cql_escapes_device_name_and_applies_limit():
     assert build_cql("HOST.01/A+B", limit=500) == r"ComputerName = /HOST\.01\/A\+B/i | head(500)"
-    assert build_cql("WORKSTATION-01", limit=0) == r"ComputerName = /WORKSTATION\-01/i"
-    assert build_cql("WORKSTATION-01", limit=None) == r"ComputerName = /WORKSTATION\-01/i"
+    assert build_cql("WORKSTATION-01", limit=0) == r"ComputerName = /WORKSTATION\-01/i | head(max)"
+    assert build_cql("WORKSTATION-01", limit=None) == r"ComputerName = /WORKSTATION\-01/i | head(max)"
 
     with pytest.raises(ValueError, match="control characters"):
         build_cql("HOST\n| head(1)")
@@ -109,6 +109,67 @@ def test_run_logscale_query_polls_and_cleans_up_on_timeout(monkeypatch):
             timeout=0.02,
         )
     assert hanging.stopped == [("search-all", "job-123")]
+
+
+def test_run_logscale_query_paginates_past_200_event_default(monkeypatch):
+    all_events = [
+        {"@id": f"ev-{i}", "#event_simpleName": "ProcessRollup2", "ComputerName": "BDSDC03"}
+        for i in range(628)
+    ]
+
+    class FakeAuth:
+        def token(self):
+            return {"status_code": 200}
+
+    class PaginatedNGSIEM:
+        def __init__(self):
+            self.auth_object = FakeAuth()
+            self.status_calls = []
+
+        def start_search(self, repository, search):
+            return {"status_code": 200, "resources": {"id": "job-628"}}
+
+        def get_search_status(self, repository, search_id, parameters=None):
+            self.status_calls.append(parameters)
+            if not parameters:
+                return {
+                    "status_code": 200,
+                    "body": {
+                        "done": True,
+                        "events": all_events[:200],
+                        "metaData": {"eventCount": 628},
+                    },
+                }
+            offset = parameters["paginationOffset"]
+            limit = parameters["paginationLimit"]
+            return {
+                "status_code": 200,
+                "body": {
+                    "done": True,
+                    "events": all_events[offset : offset + limit],
+                    "metaData": {"eventCount": 628},
+                },
+            }
+
+        def stop_search(self, repository, search_id):
+            return {"status_code": 200}
+
+    fake = PaginatedNGSIEM()
+    monkeypatch.setattr(falcon_ngsiem, "_create_ngsiem_client", lambda **_kw: fake)
+
+    events = run_logscale_query(
+        cql="ComputerName = /BDSDC03/i | head(max)",
+        start_ms=1000,
+        end_ms=2000,
+        client_id="cid",
+        client_secret="csec",
+        poll_interval=0.0,
+        timeout=5.0,
+    )
+    assert len(events) == 628
+    assert events[0]["@id"] == "ev-0"
+    assert events[-1]["@id"] == "ev-627"
+    assert len(fake.status_calls) == 2
 
 
 def test_falcon_profiles_crud_never_stores_secrets(admin_client):

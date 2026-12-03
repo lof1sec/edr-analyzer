@@ -559,6 +559,7 @@ def _execute_falcon_ngsiem_query(
     client_secret: str,
     cloud_region: str,
     repository: str,
+    max_events: int | None = None,
 ) -> list[dict]:
     """Authenticate and run the Falcon LogScale search job."""
     return run_logscale_query(
@@ -569,6 +570,7 @@ def _execute_falcon_ngsiem_query(
         client_secret=client_secret,
         cloud_region=cloud_region,
         repository=repository,
+        max_events=max_events,
     )
 
 
@@ -657,6 +659,7 @@ def import_from_falcon(
             client_secret=body.client_secret,
             cloud_region=cloud_region,
             repository=repository,
+            max_events=limit,
         )
     except FalconAuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc

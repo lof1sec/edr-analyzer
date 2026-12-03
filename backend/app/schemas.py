@@ -198,7 +198,7 @@ class FalconImportRequest(BaseModel):
     client_secret: str = Field(min_length=1, max_length=4096)
     cloud_region: FalconCloudRegion | None = None
     repository: str | None = Field(default=None, max_length=128)
-    limit: int | None = Field(default=1000, ge=0, le=100000)
+    limit: int | None = Field(default=10000, ge=0, le=200000)
     dataset_name: str | None = Field(default=None, max_length=256)
     save_profile: bool = False
     profile_name: str | None = Field(default=None, max_length=128)
