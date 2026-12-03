@@ -3,7 +3,9 @@
 The shared ``client`` / ``admin_client`` fixtures (and the in-memory sqlite
 engine) live in ``conftest.py``.
 """
+import csv
 import io
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -295,3 +297,74 @@ def test_subgraph_endpoint_matches_terms_time_window_and_rejects_bad_regex(admin
     assert admin_client.post(
         "/api/graph/999999/subgraph", json={"terms": ["x"]}
     ).status_code == 404
+
+
+def test_download_dataset_streams_jsonl_json_and_csv(admin_client, monkeypatch):
+    def fake_falcon(**_kw):
+        return [
+            {
+                "#event_simpleName": "ProcessRollup2",
+                "ComputerName": "BDSDC03",
+                "TargetProcessId": "200",
+                "Tags": ["a", "b"],
+            },
+            {
+                "#event_simpleName": "DnsRequest",
+                "ComputerName": "BDSDC03",
+                "DomainName": "example.com",
+            },
+        ]
+
+    monkeypatch.setattr(datasets_router, "_execute_falcon_ngsiem_query", fake_falcon)
+    imported = admin_client.post(
+        "/api/datasets/import/falcon",
+        json={
+            "device_name": "BDSDC03",
+            "start_time": "2026-12-03T13:00:00Z",
+            "end_time": "2026-12-03T13:40:00Z",
+            "client_id": "cid",
+            "client_secret": "sec",
+        },
+    )
+    assert imported.status_code == 200
+    dataset_id = imported.json()["dataset_id"]
+
+    # JSONL (default)
+    r_jsonl = admin_client.get(f"/api/datasets/{dataset_id}/download")
+    assert r_jsonl.status_code == 200
+    assert 'filename="Falcon_BDSDC03' in r_jsonl.headers["content-disposition"]
+    assert r_jsonl.headers["content-disposition"].endswith('.jsonl"')
+    lines = [json.loads(line) for line in r_jsonl.text.strip().splitlines()]
+    assert len(lines) == 2
+    assert lines[0]["Tags"] == ["a", "b"]
+    assert lines[1]["DomainName"] == "example.com"
+
+    # JSON array
+    r_json = admin_client.get(
+        f"/api/datasets/{dataset_id}/download", params={"format": "json"}
+    )
+    assert r_json.status_code == 200
+    assert r_json.headers["content-disposition"].endswith('.json"')
+    arr = r_json.json()
+    assert len(arr) == 2
+    assert arr[0]["ComputerName"] == "BDSDC03"
+
+    # CSV (union of keys + JSON-encoded nested lists)
+    r_csv = admin_client.get(
+        f"/api/datasets/{dataset_id}/download", params={"format": "csv"}
+    )
+    assert r_csv.status_code == 200
+    assert r_csv.headers["content-disposition"].endswith('.csv"')
+    rows = list(csv.DictReader(io.StringIO(r_csv.text)))
+    assert len(rows) == 2
+    assert rows[0]["Tags"] == '["a", "b"]'
+    assert rows[1]["DomainName"] == "example.com"
+
+    # Error cases
+    assert admin_client.get("/api/datasets/999999/download").status_code == 404
+    assert (
+        admin_client.get(
+            f"/api/datasets/{dataset_id}/download", params={"format": "xml"}
+        ).status_code
+        == 422
+    )

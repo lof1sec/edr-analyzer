@@ -4,7 +4,7 @@ A web application for analyzing **Microsoft Defender** and **CrowdStrike Falcon*
 
 ## Features
 
-- **Flexible Ingestion:** Upload `.csv`, `.json`, or `.jsonl` exports (with configurable CSV timestamp timezone), fetch events directly from **Microsoft Defender XDR Advanced Hunting** (OAuth refresh token or `ESTSAUTHPERSISTENT` cookie), or query **CrowdStrike Falcon NGSIEM / LogScale** (with reusable named Client ID + cloud region profiles; Client Secret is always requested per fetch).
+- **Flexible Ingestion & Export:** Upload `.csv`, `.json`, or `.jsonl` exports (with configurable CSV timestamp timezone), fetch events directly from **Microsoft Defender XDR Advanced Hunting** (OAuth refresh token or `ESTSAUTHPERSISTENT` cookie), or query **CrowdStrike Falcon NGSIEM / LogScale** (with reusable named Client ID + cloud region profiles; Client Secret is always requested per fetch). Any dataset can also be downloaded back as `.jsonl`, `.json`, or `.csv`.
 - **Automatic Vendor Detection:** Detects Microsoft Defender (`Type` / `ActionType`) and CrowdStrike Falcon (`#event_simpleName`) per event, allowing mixed exports in the same dataset.
 - **Interactive Graph View:** Explore process trees and artifacts with Force-directed, Tree, and Centered layouts, time-window filtering, global search, per-event-type/user/PID filters, on-demand `+N` cluster expansion, saved layouts/views, and lazy-loaded raw JSON evidence.
 - **Timeline & Playback:** Step through mapped events chronologically with play/pause, speed controls, and synchronized graph highlighting.

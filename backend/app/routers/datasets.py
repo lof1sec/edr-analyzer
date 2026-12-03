@@ -3,9 +3,12 @@ import csv
 import io
 import json
 import os
+import re
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -765,6 +768,127 @@ def get_datasets(db: Session = Depends(get_db)):
         )
         for ds, log_count in rows
     ]
+
+
+def _safe_download_filename(name: str | None, dataset_id: int, ext: str) -> str:
+    base = (name or "").strip()
+    for suffix in (".jsonl", ".json", ".csv"):
+        if base.lower().endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._-")
+    if not safe:
+        safe = f"dataset_{dataset_id}"
+    return f"{safe[:120]}.{ext}"
+
+
+def _stream_jsonl(db: Session, dataset_id: int):
+    rows = (
+        db.query(LogEvent.data)
+        .filter(LogEvent.dataset_id == dataset_id)
+        .order_by(LogEvent.id)
+        .yield_per(1000)
+    )
+    for (data,) in rows:
+        yield json.dumps(data if data is not None else {}, ensure_ascii=False) + "\n"
+
+
+def _stream_json_array(db: Session, dataset_id: int):
+    rows = (
+        db.query(LogEvent.data)
+        .filter(LogEvent.dataset_id == dataset_id)
+        .order_by(LogEvent.id)
+        .yield_per(1000)
+    )
+    yield "[\n"
+    first = True
+    for (data,) in rows:
+        prefix = "" if first else ",\n"
+        first = False
+        yield prefix + json.dumps(data if data is not None else {}, ensure_ascii=False)
+    yield "\n]\n"
+
+
+def _stream_csv(db: Session, dataset_id: int):
+    # Pass 1: collect ordered column names across all events (keys only).
+    columns: dict[str, None] = {}
+    for (data,) in (
+        db.query(LogEvent.data)
+        .filter(LogEvent.dataset_id == dataset_id)
+        .order_by(LogEvent.id)
+        .yield_per(1000)
+    ):
+        if isinstance(data, dict):
+            for key in data:
+                columns.setdefault(str(key), None)
+
+    fieldnames = list(columns.keys())
+    if not fieldnames:
+        return
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(
+        buf, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n"
+    )
+    writer.writeheader()
+    yield buf.getvalue()
+    buf.seek(0)
+    buf.truncate(0)
+
+    # Pass 2: stream rows without buffering the dataset in memory.
+    for (data,) in (
+        db.query(LogEvent.data)
+        .filter(LogEvent.dataset_id == dataset_id)
+        .order_by(LogEvent.id)
+        .yield_per(1000)
+    ):
+        if not isinstance(data, dict):
+            continue
+        flat = {
+            k: (
+                json.dumps(v, ensure_ascii=False)
+                if isinstance(v, (dict, list))
+                else ("" if v is None else v)
+            )
+            for k, v in data.items()
+        }
+        writer.writerow(flat)
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
+
+
+@router.get("/{dataset_id}/download")
+def download_dataset(
+    dataset_id: int,
+    format: Literal["jsonl", "json", "csv"] = Query("jsonl"),
+    db: Session = Depends(get_db),
+):
+    """Stream all raw events of a dataset as JSONL, JSON, or CSV."""
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if not dataset:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+    filename = _safe_download_filename(dataset.name, dataset.id, format)
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+
+    if format == "csv":
+        return StreamingResponse(
+            _stream_csv(db, dataset_id),
+            media_type="text/csv; charset=utf-8",
+            headers=headers,
+        )
+    if format == "json":
+        return StreamingResponse(
+            _stream_json_array(db, dataset_id),
+            media_type="application/json; charset=utf-8",
+            headers=headers,
+        )
+    return StreamingResponse(
+        _stream_jsonl(db, dataset_id),
+        media_type="application/x-ndjson; charset=utf-8",
+        headers=headers,
+    )
 
 @router.delete("/{dataset_id}")
 def delete_dataset(dataset_id: int, db: Session = Depends(get_db)):
