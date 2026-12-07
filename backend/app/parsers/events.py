@@ -4,6 +4,10 @@ Shared by the graph builder and the timeline so both read an event the same way.
 Vendor detection itself stays field-based (``app/parsers/vendor.py``): callers
 pass the vendor detected from the event's marker field.
 """
+from app.parsers.defender_timeline import (
+    describe_timeline_event,
+    is_defender_timeline_event,
+)
 from app.parsers.vendor import DEFENDER, FALCON
 
 
@@ -55,6 +59,8 @@ def describe_event(event: dict, vendor: str) -> dict:
         if not actor_id and target_id:
             actor_id = target_id
     elif vendor == DEFENDER:
+        if is_defender_timeline_event(event):
+            return describe_timeline_event(event)
         actor_id = event.get("InitiatingProcessId")
         actor_name = event.get("InitiatingProcessFileName")
         target_id = event.get("ProcessId")

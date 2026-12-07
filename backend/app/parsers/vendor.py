@@ -7,6 +7,10 @@ extract the event type from whichever marker is present.
 from typing import Any
 
 from app.parsers.defender_catalog import DEFENDER_TABLES, EXCLUSIVE_FIELDS
+from app.parsers.defender_timeline import (
+    extract_timeline_event_type,
+    is_defender_timeline_event,
+)
 
 FALCON_EVENT_TYPE_FIELD = "#event_simpleName"
 DEFENDER_EVENT_TYPE_FIELD = "ActionType"
@@ -23,6 +27,8 @@ def get_vendor(event: Any) -> str:
         return UNKNOWN
     if FALCON_EVENT_TYPE_FIELD in event:
         return FALCON
+    if is_defender_timeline_event(event):
+        return DEFENDER
     type_value = event.get(DEFENDER_TYPE_FIELD)
     if isinstance(type_value, str) and type_value.strip() in DEFENDER_TABLES:
         return DEFENDER
@@ -45,6 +51,8 @@ def extract_event_type(event: Any, default: str = "Unknown") -> str:
     """
     if not isinstance(event, dict):
         return default
+    if is_defender_timeline_event(event):
+        return extract_timeline_event_type(event)
     value = event.get(FALCON_EVENT_TYPE_FIELD)
     if value is None:
         value = event.get(DEFENDER_EVENT_TYPE_FIELD)

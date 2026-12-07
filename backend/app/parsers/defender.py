@@ -13,6 +13,10 @@ from app.parsers.defender_catalog import (
     EXCLUSIVE_FIELDS,
 )
 from app.parsers.defender_legacy import parse_defender_event as parse_legacy_defender_event
+from app.parsers.defender_timeline import (
+    is_defender_timeline_event,
+    parse_defender_timeline_event,
+)
 
 TABLES = DEFENDER_TABLES
 _UNKNOWN_TYPE = "unknown type"
@@ -371,6 +375,9 @@ def _context(builder, event_node, event, evt_type, field, group, relation, color
 
 def parse_defender_event(builder: GraphBuilder, event: dict, evt_type: str, actor_id: str,
                          actor_name: str, target_id: str, target_name: str, username: str, hostname: str):
+    if is_defender_timeline_event(event):
+        parse_defender_timeline_event(builder, event, evt_type, hostname)
+        return
     table = classify_defender_table(event)
     if table is None:
         builder.unmapped_events.append(evt_type)

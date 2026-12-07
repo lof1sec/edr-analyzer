@@ -368,3 +368,60 @@ def test_download_dataset_streams_jsonl_json_and_csv(admin_client, monkeypatch):
         ).status_code
         == 422
     )
+
+
+def test_unmapped_logs_endpoint_returns_paginated_and_windowed_raw_json(admin_client):
+    jsonl = (
+        b'{"#event_simpleName":"FutureFalconEvent","timestamp":"1764590400000","ComputerName":"H1","CustomField":"first"}\n'
+        b'{"#event_simpleName":"FutureFalconEvent","timestamp":"1764594000000","ComputerName":"H1","CustomField":"second"}\n'
+        b'{"#event_simpleName":"ProcessRollup2","timestamp":"1764590400000","ComputerName":"H1","ParentProcessId":"1","TargetProcessId":"2"}\n'
+        b'{"CustomVendorField":"mystery","timestamp":"1764590400000"}\n'
+    )
+    dataset_id = _upload(admin_client, jsonl, "unmapped.jsonl", "application/jsonl").json()["dataset_id"]
+
+    graph = admin_client.get(f"/api/graph/{dataset_id}").json()
+    assert graph["unmapped_events"] == {"FutureFalconEvent": 2, "Unknown": 1}
+
+    # First page (limit=1)
+    page1 = admin_client.get(
+        f"/api/graph/{dataset_id}/unmapped-logs",
+        params={"event_type": "FutureFalconEvent", "offset": 0, "limit": 1},
+    )
+    assert page1.status_code == 200
+    body1 = page1.json()
+    assert body1["total"] == 2
+    assert body1["returned"] == 1
+    assert body1["raw_logs"][0]["CustomField"] == "first"
+
+    # Second page (offset=1, limit=1)
+    page2 = admin_client.get(
+        f"/api/graph/{dataset_id}/unmapped-logs",
+        params={"event_type": "FutureFalconEvent", "offset": 1, "limit": 1},
+    ).json()
+    assert page2["total"] == 2
+    assert page2["returned"] == 1
+    assert page2["raw_logs"][0]["CustomField"] == "second"
+
+    # Unknown-vendor event is also inspectable
+    unknown = admin_client.get(
+        f"/api/graph/{dataset_id}/unmapped-logs",
+        params={"event_type": "Unknown"},
+    ).json()
+    assert unknown["total"] == 1
+    assert unknown["raw_logs"][0]["CustomVendorField"] == "mystery"
+
+    # Time window filters unmapped logs to the active range
+    windowed = admin_client.get(
+        f"/api/graph/{dataset_id}/unmapped-logs",
+        params={"event_type": "FutureFalconEvent", "from": 1764593000000},
+    ).json()
+    assert windowed["total"] == 1
+    assert windowed["raw_logs"][0]["CustomField"] == "second"
+
+    # Missing dataset -> 404
+    assert (
+        admin_client.get(
+            "/api/graph/999999/unmapped-logs", params={"event_type": "Unknown"}
+        ).status_code
+        == 404
+    )

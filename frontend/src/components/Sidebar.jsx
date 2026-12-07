@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Upload,
   CloudDownload,
   Download,
+  FilePlus2,
   X,
   Database,
   Menu,
@@ -31,6 +32,7 @@ export default function Sidebar({
   activeDataset,
   setActiveDataset,
   fetchDatasets,
+  onDatasetUpdated,
   isUploading,
   setIsUploading,
   isOpen,
@@ -45,6 +47,9 @@ export default function Sidebar({
   const [showFalconImport, setShowFalconImport] = useState(false);
   const [downloadMenuId, setDownloadMenuId] = useState(null);
   const [downloadingId, setDownloadingId] = useState(null);
+  const [appendingId, setAppendingId] = useState(null);
+  const appendTargetRef = useRef(null);
+  const appendInputRef = useRef(null);
   const [uploadTimezone, setUploadTimezone] = useState('America/Santiago');
   const toast = useToast();
   const { Icon: ThemeIcon, label: themeLabel } = THEME_META[theme] || THEME_META.system;
@@ -97,6 +102,33 @@ export default function Sidebar({
       toast.error(err.message || 'Could not download dataset.');
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const triggerAppendUpload = (datasetId, e) => {
+    e.stopPropagation();
+    appendTargetRef.current = datasetId;
+    if (appendInputRef.current) appendInputRef.current.click();
+  };
+
+  const handleAppendFileChange = async (event) => {
+    const file = event.target.files?.[0];
+    const targetId = appendTargetRef.current;
+    event.target.value = null;
+    if (!file || !targetId) return;
+
+    setAppendingId(targetId);
+    const formData = createUploadForm(file, uploadTimezone);
+    try {
+      const result = await api.appendDataset(targetId, formData);
+      await fetchDatasets();
+      if (onDatasetUpdated) onDatasetUpdated(targetId);
+      toast.success(result?.message || 'Logs added to dataset.');
+    } catch (err) {
+      toast.error(err.message || 'Could not add logs to dataset.');
+    } finally {
+      setAppendingId(null);
+      appendTargetRef.current = null;
     }
   };
 
@@ -238,6 +270,14 @@ export default function Sidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
+        <input
+          ref={appendInputRef}
+          type="file"
+          className="hidden"
+          accept=".csv,.json,.jsonl"
+          onChange={handleAppendFileChange}
+          aria-label="Add or merge a CSV, JSON, or JSONL log export into an existing dataset"
+        />
         <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-4">
           Datasets
         </h2>
@@ -261,6 +301,16 @@ export default function Sidebar({
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{ds.log_count} logs</p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => triggerAppendUpload(ds.id, e)}
+                    disabled={appendingId === ds.id || isUploading}
+                    className="text-slate-400 hover:text-emerald-500 disabled:opacity-50 transition-colors p-0.5"
+                    title="Add / merge logs into dataset (e.g. Defender Device Timeline JSON/JSONL)"
+                    aria-label={`Add logs to dataset ${ds.name}`}
+                  >
+                    <FilePlus2 size={15} />
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => {

@@ -172,6 +172,7 @@ class GraphBuilder:
         self.event_elements = {}
         self.current_event_id = None
         self._edge_seq = 0
+        self._edge_triples = set()
         # Normalized event time (epoch ms) of the event currently being parsed;
         # set by the graph builder per event and read by ``_append_raw_log`` to
         # stamp each element's first/last observation time. ``None`` for undated
@@ -345,7 +346,12 @@ class GraphBuilder:
         }
         _append_raw_log(edge, raw_event, self.current_event_time)
         self.edges_list.append(edge)
+        self._edge_triples.add((source_str, target_str, label))
         self._record_event_element(edge["id"], "edges")
+
+    def has_edge(self, source, target, label) -> bool:
+        """Whether an edge with the given ``(source, target, label)`` already exists."""
+        return (str(source), str(target), label) in self._edge_triples
 
     def _plan_clusters(self):
         """Collapse a process hub's exclusively-owned *artifact* children.

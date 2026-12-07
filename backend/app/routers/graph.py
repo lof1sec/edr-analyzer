@@ -230,6 +230,7 @@ def _build_graph_payload(
     logs = query.order_by(LogEvent.id).yield_per(1000)
     builder = GraphBuilder()
     event_times = {}
+    unmapped_event_ids: dict[str, list[int]] = {}
 
     for log in logs:
         event = log.data
@@ -238,6 +239,7 @@ def _build_graph_payload(
         # first/last observed (the details pane shows it).
         builder.current_event_time = log.event_time
         builder.current_event_id = log.id
+        prev_unmapped = len(builder.unmapped_events)
 
         # Vendor is detected per event, so a dataset can safely mix exports.
         vendor = get_vendor(event)
@@ -263,8 +265,13 @@ def _build_graph_payload(
             # force-feeding it to the Defender parser.
             builder.unmapped_events.append(evt_type)
 
+        if len(builder.unmapped_events) > prev_unmapped:
+            for recorded_type in builder.unmapped_events[prev_unmapped:]:
+                unmapped_event_ids.setdefault(recorded_type, []).append(log.id)
+
     payload = builder.build_cytoscape_elements()
     payload["event_times"] = event_times
+    payload["unmapped_event_ids"] = unmapped_event_ids
     return payload
 
 
@@ -383,6 +390,38 @@ def get_element_logs(
     payload = _get_graph_payload(dataset_id, db, from_ms, to_ms)
     logs = payload.get("raw_logs", {}).get(element_id, [])
     return {"element_id": element_id, "raw_logs": logs, "returned": len(logs)}
+
+
+@router.get("/{dataset_id}/unmapped-logs")
+def get_unmapped_logs(
+    dataset_id: int,
+    event_type: str = Query(..., description="Unmapped event type name from unmapped_events"),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=200),
+    from_ms: int | None = Query(None, alias="from"),
+    to_ms: int | None = Query(None, alias="to"),
+    db: Session = Depends(get_db),
+):
+    """Return raw JSON log events for a specific unmapped event type (paginated).
+
+    Only event IDs are cached on the graph payload; raw JSON blobs are fetched
+    on demand from ``log_events`` so memory stays bounded.
+    """
+    payload = _get_graph_payload(dataset_id, db, from_ms, to_ms)
+    event_ids = payload.get("unmapped_event_ids", {}).get(event_type, [])
+    total = len(event_ids)
+    page_ids = event_ids[offset : offset + limit]
+    rows = db.query(LogEvent).filter(LogEvent.id.in_(page_ids)).all() if page_ids else []
+    by_id = {row.id: row.data for row in rows}
+    raw_logs = [by_id[eid] for eid in page_ids if eid in by_id]
+    return {
+        "event_type": event_type,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "raw_logs": raw_logs,
+        "returned": len(raw_logs),
+    }
 
 
 @router.get("/{dataset_id}/focus")
