@@ -18,10 +18,13 @@ from app.integrations.defender_hunting import (
     AdvancedHuntingClient,
     APIError,
     AuthenticationError,
+    DeviceTimelineOptions,
     ESTSAuthenticator,
     HuntingError,
     RefreshTokenAuthenticator,
     build_device_hunting_query,
+    combine_events,
+    extract_devices_from_rows,
 )
 from app.integrations.falcon_ngsiem import (
     DEFAULT_FALCON_CLOUD,
@@ -376,12 +379,7 @@ def _flush_batch(db: Session, batch: list) -> None:
         batch.clear()
 
 
-@router.post("/upload")
-def upload_file(
-    file: UploadFile = File(...),
-    timezone: str | None = Form(None),
-    db: Session = Depends(get_db),
-):
+def _prepare_upload(file: UploadFile, timezone: str | None) -> tuple[bool, str, ZoneInfo | None]:
     filename = (file.filename or "").lower()
     is_csv = filename.endswith(".csv")
     is_json = filename.endswith((".json", ".jsonl"))
@@ -403,34 +401,57 @@ def upload_file(
 
     # This also enforces the limit by counting the real bytes on disk.
     encoding = _detect_encoding_and_check_size(file.file)
+    return is_csv, encoding, naive_timezone
 
-    dataset = Dataset(name=file.filename)
-    db.add(dataset)
-    db.flush()
 
+def _ingest_upload_into_dataset(
+    db: Session,
+    dataset_id: int,
+    file: UploadFile,
+    is_csv: bool,
+    encoding: str,
+    naive_timezone: ZoneInfo | None,
+) -> int:
     row_iterator = (
         _parse_csv_rows(file.file, encoding)
         if is_csv
         else _parse_json_rows(file.file, encoding)
     )
-
     total_events = 0
     batch = []
-    try:
-        for event_type, row in row_iterator:
-            batch.append(LogEvent(
-                dataset_id=dataset.id,
-                event_type=event_type,
-                event_time=extract_timestamp(row, naive_timezone if is_csv else None),
-                data=row,
-            ))
-            total_events += 1
-            if len(batch) >= INSERT_BATCH_SIZE:
-                _flush_batch(db, batch)
-        _flush_batch(db, batch)
+    for event_type, row in row_iterator:
+        batch.append(LogEvent(
+            dataset_id=dataset_id,
+            event_type=event_type,
+            event_time=extract_timestamp(row, naive_timezone if is_csv else None),
+            data=row,
+        ))
+        total_events += 1
+        if len(batch) >= INSERT_BATCH_SIZE:
+            _flush_batch(db, batch)
+    _flush_batch(db, batch)
 
-        if total_events == 0:
-            raise HTTPException(status_code=400, detail="No valid log events found in file")
+    if total_events == 0:
+        raise HTTPException(status_code=400, detail="No valid log events found in file")
+    return total_events
+
+
+@router.post("/upload")
+def upload_file(
+    file: UploadFile = File(...),
+    timezone: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    is_csv, encoding, naive_timezone = _prepare_upload(file, timezone)
+
+    dataset = Dataset(name=file.filename)
+    db.add(dataset)
+    db.flush()
+
+    try:
+        total_events = _ingest_upload_into_dataset(
+            db, dataset.id, file, is_csv, encoding, naive_timezone
+        )
         # Keep all batches in one transaction: a late parser/database failure
         # rolls back the dataset and every inserted event together.
         db.commit()
@@ -448,8 +469,48 @@ def upload_file(
     }
 
 
+@router.post("/{dataset_id}/append")
+def append_file_to_dataset(
+    dataset_id: int,
+    file: UploadFile = File(...),
+    timezone: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    """Append/merge additional log events (e.g. Defender Device Timeline) into a dataset."""
+    dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
+    if not dataset:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+
+    is_csv, encoding, naive_timezone = _prepare_upload(file, timezone)
+
+    try:
+        added_events = _ingest_upload_into_dataset(
+            db, dataset.id, file, is_csv, encoding, naive_timezone
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    graph_cache.invalidate(dataset.id)
+
+    total_logs = (
+        db.query(func.count(LogEvent.id))
+        .filter(LogEvent.dataset_id == dataset.id)
+        .scalar()
+        or 0
+    )
+
+    return {
+        "message": f"Added {added_events} logs to dataset",
+        "dataset_id": dataset.id,
+        "added_events": added_events,
+        "log_count": total_logs,
+    }
+
+
 def _execute_defender_hunting_query(body: DefenderImportRequest, query: str) -> list[dict]:
-    """Authenticate and run the KQL query against Microsoft Defender XDR."""
+    """Authenticate and run the KQL query (and optional Device Timeline fetch)."""
     if body.auth_method == "refresh_token":
         authenticator = RefreshTokenAuthenticator(
             tenant_id=body.tenant_id,
@@ -475,7 +536,45 @@ def _execute_defender_hunting_query(body: DefenderImportRequest, query: str) -> 
             end_time=body.end_time,
             max_record_count=body.max_records,
         )
-    return response.results
+        hunting_rows = list(response.results)
+
+        if not body.include_timeline:
+            return hunting_rows
+
+        device_ids = [dev_id for dev_id, _ in extract_devices_from_rows(hunting_rows)]
+        resolved_devices = []
+        seen_machine_ids: set[str] = set()
+
+        if device_ids:
+            for dev_id in device_ids:
+                resolved = client.resolve_device(dev_id)
+                if resolved.machine_id not in seen_machine_ids:
+                    seen_machine_ids.add(resolved.machine_id)
+                    resolved_devices.append(resolved)
+        else:
+            resolved = client.resolve_device(body.device_name)
+            resolved_devices.append(resolved)
+
+        opts = DeviceTimelineOptions(search=body.timeline_search or "")
+        timeline_batches: list[tuple[str, list[dict]]] = []
+        for resolved in resolved_devices:
+            tl_events = client.download_device_timeline(
+                resolved,
+                body.start_time,
+                body.end_time,
+                options=opts,
+            )
+            timeline_batches.append(("device_timeline", tl_events))
+
+        combined, _ = combine_events(
+            hunting_events=hunting_rows,
+            timeline_batches=timeline_batches,
+            dedup=True,
+            prefer_source="hunting",
+            normalize=True,
+            sort_order="asc",
+        )
+        return combined
 
 
 @router.post("/import/defender")
@@ -545,11 +644,25 @@ def import_from_defender(
 
     graph_cache.invalidate(dataset.id)
 
+    timeline_count = sum(
+        1 for row in dict_rows if row.get("_source") == "device_timeline"
+    )
+    hunting_count = total_events - timeline_count
+    if body.include_timeline:
+        message = (
+            f"Imported {total_events} Defender events "
+            f"({hunting_count} hunting, {timeline_count} timeline)"
+        )
+    else:
+        message = f"Successfully imported {total_events} Defender events"
+
     return {
-        "message": f"Successfully imported {total_events} Defender events",
+        "message": message,
         "dataset_id": dataset.id,
         "name": dataset.name,
         "log_count": total_events,
+        "hunting_count": hunting_count,
+        "timeline_count": timeline_count,
     }
 
 

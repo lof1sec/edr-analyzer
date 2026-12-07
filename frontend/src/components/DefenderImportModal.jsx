@@ -29,6 +29,8 @@ export default function DefenderImportModal({ onClose, onImported }) {
   const [refreshToken, setRefreshToken] = useState('');
   const [clientId, setClientId] = useState('');
   const [estsCookie, setEstsCookie] = useState('');
+  const [includeTimeline, setIncludeTimeline] = useState(true);
+  const [timelineSearch, setTimelineSearch] = useState('AmsiContentDetails');
   const [datasetName, setDatasetName] = useState('');
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -55,7 +57,12 @@ export default function DefenderImportModal({ onClose, onImported }) {
       end_time: endDate.toISOString(),
       tenant_id: tenantId.trim(),
       auth_method: authMethod,
+      include_timeline: includeTimeline,
     };
+
+    if (includeTimeline && timelineSearch.trim()) {
+      payload.timeline_search = timelineSearch.trim();
+    }
 
     if (authMethod === 'refresh_token') {
       payload.refresh_token = refreshToken.trim();
@@ -288,6 +295,38 @@ export default function DefenderImportModal({ onClose, onImported }) {
               />
             </div>
           )}
+
+          <div className="space-y-2 rounded border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-2.5">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeTimeline}
+                onChange={(e) => setIncludeTimeline(e.target.checked)}
+                disabled={submitting}
+                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Include Device Timeline events (e.g. AMSI scripts &amp; ancestor chains)</span>
+            </label>
+            {includeTimeline && (
+              <div>
+                <label
+                  htmlFor="defender-timeline-search"
+                  className="font-semibold text-[11px] text-slate-500 uppercase mb-1 block"
+                >
+                  Timeline search filter (leave blank for all)
+                </label>
+                <input
+                  id="defender-timeline-search"
+                  type="text"
+                  value={timelineSearch}
+                  onChange={(e) => setTimelineSearch(e.target.value)}
+                  disabled={submitting}
+                  placeholder="e.g. AmsiContentDetails"
+                  className={inputClass}
+                />
+              </div>
+            )}
+          </div>
 
           <div>
             <label

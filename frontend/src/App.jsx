@@ -24,6 +24,7 @@ function App() {
   });
   const [datasets, setDatasets] = useState([]);
   const [activeDataset, setActiveDataset] = useState(null);
+  const [datasetRevision, setDatasetRevision] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [view, setView] = useState('graph');
@@ -48,6 +49,12 @@ function App() {
 
   const handlePlaybackReady = useCallback((eventId) => setPlaybackReadyId(eventId), []);
   const handlePlaybackError = useCallback((message) => setPlaybackError(message), []);
+
+  const handleDatasetUpdated = useCallback((id) => {
+    if (id === activeDataset) {
+      setDatasetRevision((rev) => rev + 1);
+    }
+  }, [activeDataset]);
 
   const selectDataset = useCallback((id) => {
     const generation = ++selectionGeneration.current;
@@ -146,6 +153,7 @@ function App() {
         activeDataset={activeDataset}
         setActiveDataset={selectDataset}
         fetchDatasets={fetchDatasets}
+        onDatasetUpdated={handleDatasetUpdated}
         isUploading={isUploading}
         setIsUploading={setIsUploading}
         isOpen={isSidebarOpen}
@@ -197,7 +205,7 @@ function App() {
         <div className="flex-1 flex flex-col min-h-0 min-w-0">
           {view === 'hunt' ? (
             <HuntGraphView
-              key={activeDataset}
+              key={`${activeDataset ?? 'none'}-${datasetRevision}`}
               datasetId={activeDataset}
               graphFilters={graphFilters}
               huntQuery={huntQuery}
@@ -207,7 +215,7 @@ function App() {
             <>
               <div className="flex-1 min-h-0 min-w-0">
                 {viewLoading ? <div className="p-4 text-slate-500" role="status">Loading saved view…</div> : <GraphView
-                  key={activeDataset}
+                  key={`${activeDataset ?? 'none'}-${datasetRevision}`}
                   datasetId={activeDataset}
                   graphFilters={graphFilters}
                   setGraphFilters={setGraphFilters}
@@ -221,6 +229,7 @@ function App() {
               {view === 'timeline' && (
                 <div className="h-[38vh] max-h-[50%] min-h-44 min-w-0 border-t border-slate-200 dark:border-slate-700">
                   <TimelineView
+                    key={`${activeDataset ?? 'none'}-${datasetRevision}`}
                     datasetId={activeDataset}
                     graphFilters={graphFilters}
                     onSelectElement={handleSelectTimelineElement}

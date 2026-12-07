@@ -257,7 +257,52 @@ export default function GraphView({ datasetId, graphFilters, setGraphFilters, in
   const [isRightPaneOpen, setIsRightPaneOpen] = useState(true);
 
   const [activeTab, setActiveTab] = useState('filters'); // 'filters', 'details', 'unmapped'
-  const [unmappedEvents, setUnmappedEvents] = useState([]);
+  const [unmappedEvents, setUnmappedEvents] = useState({});
+  const [selectedUnmappedType, setSelectedUnmappedType] = useState(null);
+  const [unmappedLogs, setUnmappedLogs] = useState([]);
+  const [unmappedLogsTotal, setUnmappedLogsTotal] = useState(0);
+  const [unmappedLogsLoading, setUnmappedLogsLoading] = useState(false);
+  const [unmappedLogsError, setUnmappedLogsError] = useState('');
+  const unmappedLogsGenRef = useRef(0);
+
+  const loadUnmappedLogs = useCallback(async (eventType, { append = false } = {}) => {
+    if (!datasetId || !eventType) return;
+    const gen = ++unmappedLogsGenRef.current;
+    const offset = append ? unmappedLogs.length : 0;
+    setSelectedUnmappedType(eventType);
+    setUnmappedLogsLoading(true);
+    setUnmappedLogsError('');
+    if (!append) {
+      setUnmappedLogs([]);
+      setUnmappedLogsTotal(0);
+    }
+    try {
+      const res = await api.getUnmappedLogs(datasetId, eventType, {
+        offset,
+        limit: 25,
+        from: rangeFrom,
+        to: rangeTo,
+      });
+      if (unmappedLogsGenRef.current !== gen) return;
+      const incoming = res.raw_logs || [];
+      setUnmappedLogs((prev) => (append ? [...prev, ...incoming] : incoming));
+      setUnmappedLogsTotal(res.total || 0);
+    } catch (err) {
+      if (unmappedLogsGenRef.current !== gen) return;
+      setUnmappedLogsError(err?.message || 'Failed to load unmapped raw logs.');
+    } finally {
+      if (unmappedLogsGenRef.current === gen) setUnmappedLogsLoading(false);
+    }
+  }, [datasetId, rangeFrom, rangeTo, unmappedLogs.length]);
+
+  const clearSelectedUnmapped = useCallback(() => {
+    unmappedLogsGenRef.current += 1;
+    setSelectedUnmappedType(null);
+    setUnmappedLogs([]);
+    setUnmappedLogsTotal(0);
+    setUnmappedLogsError('');
+    setUnmappedLogsLoading(false);
+  }, []);
 
   // Server-side search result. Stored with the query it belongs to so a stale
   // result is ignored instead of flashing the wrong matches.
@@ -441,6 +486,12 @@ export default function GraphView({ datasetId, graphFilters, setGraphFilters, in
         setBaseElementCount(cyElements.length);
         setElements(cyElements);
         setUnmappedEvents(data.unmapped_events || {});
+        unmappedLogsGenRef.current += 1;
+        setSelectedUnmappedType(null);
+        setUnmappedLogs([]);
+        setUnmappedLogsTotal(0);
+        setUnmappedLogsError('');
+        setUnmappedLogsLoading(false);
         setTruncated(Boolean(data.truncated));
         setTotalElements((data.total_nodes || 0) + (data.total_edges || 0));
         omittedOffsetRef.current = 0;
@@ -1571,15 +1622,110 @@ export default function GraphView({ datasetId, graphFilters, setGraphFilters, in
                 {unmappedEntries.length === 0 ? (
                   <p className="text-xs text-slate-500 italic">All events have been successfully mapped.</p>
                 ) : (
-                  <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded p-2 overflow-y-auto max-h-[60vh] custom-scrollbar">
-                    <ul className="list-disc list-inside space-y-1">
-                      {unmappedEntries.map(([evt, count]) => (
-                        <li key={evt} className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate" title={`${evt} (${count})`}>
-                          {evt} ({count})
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  <>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Click an event type to inspect its raw JSON logs for triage or parser development.
+                    </p>
+                    <div className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded p-1.5 overflow-y-auto max-h-56 custom-scrollbar space-y-1">
+                      {unmappedEntries.map(([evt, count]) => {
+                        const isSelected = selectedUnmappedType === evt;
+                        return (
+                          <button
+                            key={evt}
+                            type="button"
+                            onClick={() => (isSelected ? clearSelectedUnmapped() : loadUnmappedLogs(evt))}
+                            aria-pressed={isSelected}
+                            title={`${evt} (${count})`}
+                            className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded text-left text-xs font-mono transition-colors ${
+                              isSelected
+                                ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-800 dark:text-blue-200 font-semibold'
+                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <span className="truncate">{evt}</span>
+                            <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedUnmappedType && (
+                      <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-mono font-bold text-slate-800 dark:text-white truncate" title={selectedUnmappedType}>
+                              {selectedUnmappedType}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Showing {unmappedLogs.length} of {unmappedLogsTotal} raw log{unmappedLogsTotal === 1 ? '' : 's'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {unmappedLogs.length > 0 && (
+                              <CopyButton textToCopy={JSON.stringify(unmappedLogs, null, 2)} />
+                            )}
+                            <button
+                              type="button"
+                              onClick={clearSelectedUnmapped}
+                              className="p-1 rounded bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300"
+                              title="Close raw logs"
+                              aria-label="Close raw logs"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {unmappedLogsError && (
+                          <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                            {unmappedLogsError}
+                          </p>
+                        )}
+
+                        {unmappedLogsLoading && unmappedLogs.length === 0 ? (
+                          <p className="text-xs text-slate-500 italic">Loading raw logs…</p>
+                        ) : unmappedLogs.length === 0 && !unmappedLogsError ? (
+                          <p className="text-xs text-slate-500 italic">No raw logs available.</p>
+                        ) : (
+                          <div className="space-y-2 overflow-y-auto max-h-[45vh] custom-scrollbar pr-1">
+                            {unmappedLogs.map((rawLog, idx) => {
+                              const jsonString = JSON.stringify(rawLog, null, 2);
+                              return (
+                                <div
+                                  key={idx}
+                                  className="relative bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded overflow-hidden"
+                                >
+                                  <div className="flex items-center justify-between px-2 py-1 border-b border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">
+                                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                      Log #{idx + 1}
+                                    </span>
+                                    <CopyButton textToCopy={jsonString} />
+                                  </div>
+                                  <pre className="p-2 text-[10px] font-mono overflow-x-auto max-h-60 text-slate-700 dark:text-slate-200">
+                                    {jsonString}
+                                  </pre>
+                                </div>
+                              );
+                            })}
+                            {unmappedLogs.length < unmappedLogsTotal && (
+                              <button
+                                type="button"
+                                onClick={() => loadUnmappedLogs(selectedUnmappedType, { append: true })}
+                                disabled={unmappedLogsLoading}
+                                className="w-full py-1.5 rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
+                              >
+                                {unmappedLogsLoading
+                                  ? 'Loading…'
+                                  : `Load more (${unmappedLogsTotal - unmappedLogs.length} remaining)`}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             ) : activeTab === 'filters' && (

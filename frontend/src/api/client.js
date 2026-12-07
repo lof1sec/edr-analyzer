@@ -107,6 +107,9 @@ export const api = {
   uploadDataset: (formData) =>
     request('/api/datasets/upload', { method: 'POST', body: formData }),
 
+  appendDataset: (id, formData) =>
+    request(`/api/datasets/${id}/append`, { method: 'POST', body: formData }),
+
   importDefender: (payload) =>
     postJson('/api/datasets/import/defender', payload),
 
@@ -173,6 +176,9 @@ export const api = {
 
   getElementLogs: (id, elementId, { from = null, to = null } = {}) =>
     request(buildQuery(`/api/graph/${id}/element-logs`, { element_id: elementId, from, to })),
+
+  getUnmappedLogs: (id, eventType, { offset = 0, limit = 25, from = null, to = null } = {}) =>
+    request(buildQuery(`/api/graph/${id}/unmapped-logs`, { event_type: eventType, offset, limit, from, to })),
 
   getFocusElements: (id, elementId, { from = null, to = null } = {}) =>
     request(buildQuery(`/api/graph/${id}/focus`, { element_id: elementId, from, to })),

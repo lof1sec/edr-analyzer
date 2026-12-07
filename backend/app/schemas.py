@@ -106,6 +106,18 @@ class DefenderImportRequest(BaseModel):
     ests_cookie: str | None = Field(default=None, max_length=16384)
     dataset_name: str | None = Field(default=None, max_length=256)
     max_records: int | None = Field(default=None, ge=1, le=500000)
+    include_timeline: bool = False
+    timeline_search: str | None = Field(default=None, max_length=256)
+
+    @field_validator("timeline_search")
+    @classmethod
+    def validate_timeline_search(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if any(ord(ch) < 32 for ch in stripped):
+            raise ValueError("timeline_search must not contain control characters.")
+        return stripped or None
 
     @field_validator("device_name")
     @classmethod

@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo
 FALCON_TIME_FIELDS = ("timestamp", "@timestamp")
 DEFENDER_TIME_FIELDS = (
     "Timestamp",
+    "ActionTimeIsoString",
+    "ActionTime",
     "EventTime",
     "TimestampUtc",
     "UtcTime",
